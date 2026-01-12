@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Firework Dots</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: #0a0a0a;
+            cursor: crosshair;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #controls {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border-radius: 8px;
+            color: white;
+            font-size: 13px;
+            z-index: 1000;
+            display: none;
+        }
+        .control-group {
+            margin-bottom: 12px;
+        }
+        .control-group label {
+            display: block;
+            margin-bottom: 4px;
+            font-size: 12px;
+        }
+        input[type="range"] {
+            width: 180px;
+        }
+        select {
+            width: 180px;
+            padding: 4px;
+            background: #222;
+            color: white;
+            border: 1px solid #555;
+            border-radius: 4px;
+        }
+        .value-display {
+            display: inline-block;
+            margin-left: 8px;
+            color: #4af;
+            min-width: 40px;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <div class="control-group">
+            <label>Ball Size: <span class="value-display" id="sizeValue">2.5</span></label>
+            <input type="range" id="ballSize" min="1" max="8" step="0.5" value="2.5">
+        </div>
+        <div class="control-group">
+            <label>Gravity: <span class="value-display" id="gravityValue">0.05</span></label>
+            <input type="range" id="gravity" min="0" max="0.5" step="0.01" value="0.05">
+        </div>
+        <div class="control-group">
+            <label>Particle Speed: <span class="value-display" id="speedValue">8</span></label>
+            <input type="range" id="particleSpeed" min="2" max="20" step="1" value="8">
+        </div>
+        <div class="control-group">
+            <label>Color Palette:</label>
+            <select id="colorPalette">
+                <option value="rainbow">Rainbow</option>
+                <option value="warm">Warm</option>
+                <option value="cool">Cool</option>
+                <option value="neon">Neon</option>
+                <option value="fire">Fire</option>
+                <option value="ocean">Ocean</option>
+                <option value="gray">Gray</option>
+            </select>
+        </div>
+        <div class="control-group">
+            <label>Collision Mode:</label>
+            <select id="collisionMode">
+                <option value="all">All Balls Collide</option>
+                <option value="similar">Similar Colors Only</option>
+            </select>
+        </div>
+    </div>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+        
+        const particles = [];
+        const VISIBLE_DURATION = 5000; // 5 seconds at full opacity
+        const FADE_DURATION = 4000; // 4 seconds to fade out
+        const TOTAL_LIFETIME = VISIBLE_DURATION + FADE_DURATION;
+        const DOTS_PER_CLICK = 8;
+        const BOUNCE_DAMPING = 0.7;
+        const NUM_COLUMNS = 10;
+        const BAR_CHART_HEIGHT = 160;
+        
+        // User-adjustable settings
+        let settings = {
+            ballSize: 2.5,
+            gravity: 0.05,
+            particleSpeed: 8,
+            colorPalette: 'rainbow',
+            collisionMode: 'all' // 'all' or 'similar'
+        };
+        
+        let smoothedCounts = new Array(NUM_COLUMNS).fill(0);
+        let previousBarHeights = new Array(NUM_COLUMNS).fill(0);
+        let mouseDownTime = 0;
+        let isMouseDown = false;
+        
+        // Color palette functions
+        function getColorFromPalette(time, palette) {
+            const baseHue = (time / 20) % 360;
+            
+            switch(palette) {
+                case 'warm':
+                    return (baseHue % 60) + 0; // Red to yellow (0-60)
+                case 'cool':
+                    return (baseHue % 120) + 180; // Cyan to blue to purple (180-300)
+                case 'neon':
+                    return baseHue; // Full rainbow but will use higher saturation
+                case 'fire':
+                    return (baseHue % 60) + 0; // Red to yellow
+                case 'ocean':
+                    return (baseHue % 60) + 180; // Cyan to blue (180-240)
+                case 'gray':
+                    return 0; // Will use 0 saturation
+                default: // rainbow
+                    return baseHue;
+            }
+        }
+        
+        function getColorValues(hue, palette) {
+            switch(palette) {
+                case 'neon':
+                    return { saturation: 100, lightness: 70 };
+                case 'gray':
+                    return { saturation: 0, lightness: 70 };
+                default:
+                    return { saturation: 100, lightness: 60 };
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, angle, hue, palette, size, bounciness) {
+                this.x = x;
+                this.y = y;
+                this.vx = Math.cos(angle) * settings.particleSpeed;
+                this.vy = Math.sin(angle) * settings.particleSpeed;
+                this.radius = size;
+                this.bounciness = bounciness; // How bouncy this particle is
+                this.createdAt = Date.now();
+                this.hue = hue;
+                this.palette = palette;
+            }
+            
+            update() {
+                // Apply gravity from settings
+                this.vy += settings.gravity;
+                
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // Bounce off side walls - use particle's bounciness
+                if (this.x - this.radius < 0 || this.x + this.radius > canvas.width) {
+                    this.vx *= -this.bounciness;
+                    this.x = this.x - this.radius < 0 ? this.radius : canvas.width - this.radius;
+                }
+                
+                // Bounce off top - use particle's bounciness
+                if (this.y - this.radius < 0) {
+                    this.vy *= -this.bounciness;
+                    this.y = this.radius;
+                }
+            }
+            
+            checkParticleCollision(other) {
+                // Hitbox is 90% the radius
+                const hitboxRadius = this.radius * 0.9;
+                const otherHitboxRadius = other.radius * 0.9;
+                
+                const dx = other.x - this.x;
+                const dy = other.y - this.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                const minDistance = hitboxRadius + otherHitboxRadius;
+                
+                if (distance < minDistance && distance > 0) {
+                    let shouldCollide = false;
+                    
+                    if (settings.collisionMode === 'all') {
+                        shouldCollide = true;
+                    } else if (settings.collisionMode === 'similar') {
+                        // Check if colors are close (within 60 degrees on hue wheel)
+                        let hueDiff = Math.abs(this.hue - other.hue);
+                        if (hueDiff > 180) hueDiff = 360 - hueDiff;
+                        shouldCollide = hueDiff < 60;
+                    }
+                    
+                    if (shouldCollide) {
+                        // Calculate collision normal
+                        const nx = dx / distance;
+                        const ny = dy / distance;
+                        
+                        // Relative velocity
+                        const dvx = other.vx - this.vx;
+                        const dvy = other.vy - this.vy;
+                        
+                        // Relative velocity in collision normal direction
+                        const dvn = dvx * nx + dvy * ny;
+                        
+                        // Only collide if particles are moving toward each other
+                        if (dvn < 0) {
+                            // Apply impulse
+                            const impulse = dvn;
+                            this.vx += impulse * nx * 0.5;
+                            this.vy += impulse * ny * 0.5;
+                            other.vx -= impulse * nx * 0.5;
+                            other.vy -= impulse * ny * 0.5;
+                            
+                            // Separate particles
+                            const overlap = minDistance - distance;
+                            this.x -= nx * overlap * 0.5;
+                            this.y -= ny * overlap * 0.5;
+                            other.x += nx * overlap * 0.5;
+                            other.y += ny * overlap * 0.5;
+                        }
+                    }
+                }
+            }
+            
+            checkBarChartCollision(barHeight, columnWidth, columnIndex) {
+                const chartTop = canvas.height - BAR_CHART_HEIGHT + (BAR_CHART_HEIGHT - 20) - barHeight;
+                const columnLeft = columnIndex * columnWidth + 2;
+                const columnRight = (columnIndex + 1) * columnWidth - 2;
+                
+                // Top of bar collision
+                if (this.y + this.radius >= chartTop && this.vy > 0) {
+                    this.y = chartTop - this.radius;
+                    // Use particle's bounciness with reduced factor to prevent clustering
+                    const bounceFactor = (0.15 + (barHeight / (BAR_CHART_HEIGHT - 20)) * 0.25) * this.bounciness;
+                    this.vy *= -bounceFactor;
+                }
+                
+                // Side collisions - check if ball is within the vertical range of the bar
+                const barBottom = canvas.height - BAR_CHART_HEIGHT + (BAR_CHART_HEIGHT - 20);
+                const isInBarVerticalRange = this.y + this.radius >= chartTop && this.y - this.radius <= barBottom;
+                
+                if (isInBarVerticalRange) {
+                    // Left side of bar - ball approaching from left
+                    if (this.x + this.radius > columnLeft && this.x < columnLeft + this.radius * 2 && this.vx > 0) {
+                        this.vx = -Math.abs(this.vx) * this.bounciness;
+                        this.x = columnLeft - this.radius;
+                    }
+                    
+                    // Right side of bar - ball approaching from right
+                    if (this.x - this.radius < columnRight && this.x > columnRight - this.radius * 2 && this.vx < 0) {
+                        this.vx = Math.abs(this.vx) * this.bounciness;
+                        this.x = columnRight + this.radius;
+                    }
+                }
+            }
+            
+            checkBarRising(newBarHeight, oldBarHeight, columnWidth, columnIndex) {
+                // If bar is rising and ball is resting on it, give it an upward boost
+                if (newBarHeight > oldBarHeight) {
+                    const chartTop = canvas.height - BAR_CHART_HEIGHT + (BAR_CHART_HEIGHT - 20) - newBarHeight;
+                    const columnLeft = columnIndex * columnWidth + 2;
+                    const columnRight = (columnIndex + 1) * columnWidth - 2;
+                    
+                    // Check if ball is on top of this bar
+                    if (this.x >= columnLeft && this.x <= columnRight && 
+                        Math.abs(this.y + this.radius - chartTop) < 5 && 
+                        this.vy >= 0) {
+                        // Give upward velocity based on how fast bar is rising
+                        const riseSpeed = newBarHeight - oldBarHeight;
+                        this.vy = Math.min(this.vy - riseSpeed * 0.5, -1);
+                    }
+                }
+            }
+            
+            draw() {
+                const age = Date.now() - this.createdAt;
+                
+                // Full opacity for first 5 seconds, then fade over next 4 seconds
+                let opacity;
+                if (age < VISIBLE_DURATION) {
+                    opacity = 1;
+                } else {
+                    const fadeAge = age - VISIBLE_DURATION;
+                    opacity = 1 - (fadeAge / FADE_DURATION);
+                }
+                
+                if (opacity <= 0) return;
+                
+                const colorVals = getColorValues(this.hue, this.palette);
+                
+                // Create glow effect with palette color
+                const gradient = ctx.createRadialGradient(
+                    this.x, this.y, 0,
+                    this.x, this.y, this.radius * 3
+                );
+                gradient.addColorStop(0, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, ${opacity})`);
+                gradient.addColorStop(0.5, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, ${opacity * 0.5})`);
+                gradient.addColorStop(1, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, 0)`);
+                
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius * 3, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Draw solid center
+                const centerLightness = Math.min(colorVals.lightness + 20, 90);
+                ctx.fillStyle = `hsla(${this.hue}, ${colorVals.saturation}%, ${centerLightness}%, ${opacity})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            isExpired() {
+                return Date.now() - this.createdAt > TOTAL_LIFETIME;
+            }
+        }
+        
+        canvas.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            mouseDownTime = Date.now();
+        });
+        
+        canvas.addEventListener('mouseup', (e) => {
+            if (!isMouseDown) return;
+            isMouseDown = false;
+            
+            const holdDuration = Date.now() - mouseDownTime;
+            const x = e.clientX;
+            const y = e.clientY;
+            
+            // Calculate hue based on current time and palette
+            const currentHue = getColorFromPalette(Date.now(), settings.colorPalette);
+            
+            // More particles for longer holds (base 8, up to 64 for long hold)
+            const numParticles = Math.min(Math.floor(DOTS_PER_CLICK + (holdDuration / 42)), 64);
+            
+            // Calculate size and bounciness based on hold duration
+            // Longer holds = slightly bigger (up to 1.3x size) and bouncier (up to 0.9 vs 0.7)
+            const holdFactor = Math.min(holdDuration / 2000, 1); // 0 to 1 over 2 seconds
+            const particleSize = settings.ballSize * (1 + holdFactor * 0.3);
+            const particleBounciness = 0.7 + holdFactor * 0.2;
+            
+            // Create particles radiating outward
+            for (let i = 0; i < numParticles; i++) {
+                const angle = (Math.PI * 2 * i) / numParticles;
+                particles.push(new Particle(x, y, angle, currentHue, settings.colorPalette, particleSize, particleBounciness));
+            }
+        });
+        
+        function animate() {
+            ctx.fillStyle = 'rgba(10, 10, 10, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Count particles and sum hues in each vertical column
+            const columnCounts = new Array(NUM_COLUMNS).fill(0);
+            const columnHueSums = new Array(NUM_COLUMNS).fill(0);
+            const columnWidth = canvas.width / NUM_COLUMNS;
+            
+            // Update and draw particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                
+                // Count which column this particle is in, weighted by opacity
+                const columnIndex = Math.floor(particles[i].x / columnWidth);
+                if (columnIndex >= 0 && columnIndex < NUM_COLUMNS) {
+                    const age = Date.now() - particles[i].createdAt;
+                    let opacity;
+                    if (age < VISIBLE_DURATION) {
+                        opacity = 1;
+                    } else {
+                        const fadeAge = age - VISIBLE_DURATION;
+                        opacity = 1 - (fadeAge / FADE_DURATION);
+                    }
+                    opacity = Math.max(0, opacity);
+                    
+                    // Weight the count by opacity - fading balls contribute less
+                    columnCounts[columnIndex] += opacity;
+                    columnHueSums[columnIndex] += particles[i].hue * opacity;
+                }
+                
+                // Remove expired particles
+                if (particles[i].isExpired()) {
+                    particles.splice(i, 1);
+                }
+            }
+            
+            // Check particle-to-particle collisions
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    particles[i].checkParticleCollision(particles[j]);
+                }
+            }
+            
+            // Smooth the counts more for slower bar animation
+            for (let i = 0; i < NUM_COLUMNS; i++) {
+                smoothedCounts[i] += (columnCounts[i] - smoothedCounts[i]) * 0.08;
+            }
+            
+            // Calculate bar heights and check collisions based on smoothed counts
+            const chartY = canvas.height - BAR_CHART_HEIGHT;
+            const FIXED_MAX_COUNT = 50; // Fixed scale so bars grow proportionally with actual particle count
+            const barHeights = [];
+            
+            for (let i = 0; i < NUM_COLUMNS; i++) {
+                // Use extremely aggressive scaling to maximize bar height differences
+                // Square root of log for dramatic emphasis on differences
+                const logScale = Math.log2(smoothedCounts[i] + 1) / Math.log2(FIXED_MAX_COUNT + 1);
+                const barHeight = Math.pow(logScale, 0.4) * (BAR_CHART_HEIGHT - 20); // Even stronger power curve
+                barHeights[i] = Math.min(barHeight, BAR_CHART_HEIGHT - 20); // Cap at max height
+            }
+            
+            // Check bar chart collisions and draw particles
+            for (let i = 0; i < particles.length; i++) {
+                const columnIndex = Math.floor(particles[i].x / columnWidth);
+                if (columnIndex >= 0 && columnIndex < NUM_COLUMNS) {
+                    // Check if bar is rising and push ball up
+                    particles[i].checkBarRising(barHeights[columnIndex], previousBarHeights[columnIndex], columnWidth, columnIndex);
+                    // Check collisions with bar
+                    particles[i].checkBarChartCollision(barHeights[columnIndex], columnWidth, columnIndex);
+                }
+                particles[i].draw();
+            }
+            
+            // Store current bar heights for next frame
+            previousBarHeights = [...barHeights];
+            
+            // Draw bar chart at bottom
+            for (let i = 0; i < NUM_COLUMNS; i++) {
+                const barHeight = barHeights[i];
+                const x = i * columnWidth;
+                // Calculate weighted mean hue
+                const meanHue = columnCounts[i] > 0 ? columnHueSums[i] / columnCounts[i] : 0;
+                
+                // Always use full rainbow colors for bars (not affected by palette)
+                ctx.fillStyle = columnCounts[i] > 0 ? 
+                    `hsla(${meanHue}, 100%, 60%, 0.7)` : 
+                    'rgba(50, 50, 50, 0.3)';
+                ctx.fillRect(x + 2, chartY + (BAR_CHART_HEIGHT - 20) - barHeight, columnWidth - 4, barHeight);
+                
+                // Draw bar outline
+                ctx.strokeStyle = columnCounts[i] > 0 ? 
+                    `hsla(${meanHue}, 100%, 80%, 0.9)` : 
+                    'rgba(100, 100, 100, 0.5)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x + 2, chartY + (BAR_CHART_HEIGHT - 20) - barHeight, columnWidth - 4, barHeight);
+            }
+            
+            requestAnimationFrame(animate);
+        }
+        
+        animate();
+        
+        // Control event listeners
+        document.getElementById('ballSize').addEventListener('input', (e) => {
+            settings.ballSize = parseFloat(e.target.value);
+            document.getElementById('sizeValue').textContent = settings.ballSize;
+        });
+        
+        document.getElementById('gravity').addEventListener('input', (e) => {
+            settings.gravity = parseFloat(e.target.value);
+            document.getElementById('gravityValue').textContent = settings.gravity.toFixed(2);
+        });
+        
+        document.getElementById('particleSpeed').addEventListener('input', (e) => {
+            settings.particleSpeed = parseFloat(e.target.value);
+            document.getElementById('speedValue').textContent = settings.particleSpeed;
+        });
+        
+        document.getElementById('colorPalette').addEventListener('change', (e) => {
+            settings.colorPalette = e.target.value;
+        });
+        
+        document.getElementById('collisionMode').addEventListener('change', (e) => {
+            settings.collisionMode = e.target.value;
+        });
+        
+        // Toggle controls with M or T key
+        document.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() === 'm' || e.key.toLowerCase() === 't') {
+                const controls = document.getElementById('controls');
+                controls.style.display = controls.style.display === 'none' ? 'block' : 'none';
+            }
+        });
+    </script>
+</body>
+</html>
