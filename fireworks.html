@@ -139,6 +139,30 @@
         let previousBarHeights = new Array(NUM_COLUMNS).fill(0);
         let mouseDownTime = 0;
         let isMouseDown = false;
+
+        // Detect if mobile
+        const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+                         ('ontouchstart' in window);
+
+        // Cursor/gravity well tracking
+        let cursorX = canvas.width / 2;
+        let cursorY = canvas.height / 2;
+        const GRAVITY_STRENGTH = 0.15;
+
+        // Sun for mobile - transits across the screen
+        const sun = {
+            x: -50,
+            y: canvas.height * 0.3,
+            radius: 30,
+            speed: 0.3, // pixels per frame
+            glowRadius: 60
+        };
+
+        // Track mouse position for desktop gravity well
+        canvas.addEventListener('mousemove', (e) => {
+            cursorX = e.clientX;
+            cursorY = e.clientY;
+        });
         
         // Color palette functions
         function getColorFromPalette(time, palette) {
@@ -321,6 +345,29 @@
                 } else {
                     // Normal falling phase - full gravity
                     this.vy += settings.gravity;
+
+                    // Apply gravity well attraction
+                    let wellX, wellY, strength;
+                    if (isMobile) {
+                        wellX = sun.x;
+                        wellY = sun.y;
+                        strength = GRAVITY_STRENGTH * 0.5; // Lighter for sun
+                    } else {
+                        wellX = cursorX;
+                        wellY = cursorY;
+                        strength = GRAVITY_STRENGTH;
+                    }
+
+                    const dxWell = wellX - this.x;
+                    const dyWell = wellY - this.y;
+                    const distWell = Math.sqrt(dxWell * dxWell + dyWell * dyWell);
+
+                    if (distWell > 10) {
+                        // Inverse square attraction, capped
+                        const force = Math.min(strength * 100 / distWell, strength * 2);
+                        this.vx += (dxWell / distWell) * force;
+                        this.vy += (dyWell / distWell) * force;
+                    }
                 }
 
                 // Update position
@@ -587,7 +634,37 @@
         function animate() {
             ctx.fillStyle = 'rgba(10, 10, 10, 0.1)';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            
+
+            // Update and draw sun for mobile
+            if (isMobile) {
+                // Move sun across screen
+                sun.x += sun.speed;
+                // Reset when off screen
+                if (sun.x > canvas.width + 100) {
+                    sun.x = -50;
+                    sun.y = canvas.height * (0.2 + Math.random() * 0.3); // Random height 20-50%
+                }
+
+                // Draw sun glow
+                const sunGradient = ctx.createRadialGradient(
+                    sun.x, sun.y, 0,
+                    sun.x, sun.y, sun.glowRadius
+                );
+                sunGradient.addColorStop(0, 'rgba(255, 200, 100, 0.8)');
+                sunGradient.addColorStop(0.3, 'rgba(255, 150, 50, 0.4)');
+                sunGradient.addColorStop(1, 'rgba(255, 100, 0, 0)');
+                ctx.fillStyle = sunGradient;
+                ctx.beginPath();
+                ctx.arc(sun.x, sun.y, sun.glowRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Draw sun core
+                ctx.fillStyle = 'rgba(255, 220, 150, 1)';
+                ctx.beginPath();
+                ctx.arc(sun.x, sun.y, sun.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
             // Count particles and sum hues in each vertical column
             const columnCounts = new Array(NUM_COLUMNS).fill(0);
             const columnHueSums = new Array(NUM_COLUMNS).fill(0);
