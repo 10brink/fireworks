@@ -354,43 +354,60 @@
             }
         }
         
-        canvas.addEventListener('mousedown', (e) => {
-            isMouseDown = true;
-            mouseDownTime = Date.now();
-        });
-        
-        canvas.addEventListener('mouseup', (e) => {
-            if (!isMouseDown) return;
-            isMouseDown = false;
-
-            // Hide the prompt on first click
+        function createFirework(x, y, holdDuration) {
+            // Hide the prompt on first interaction
             const prompt = document.getElementById('prompt');
             if (prompt && !prompt.classList.contains('hidden')) {
                 prompt.classList.add('hidden');
             }
-            
-            const holdDuration = Date.now() - mouseDownTime;
-            const x = e.clientX;
-            const y = e.clientY;
-            
+
             // Calculate hue based on current time and palette
             const currentHue = getColorFromPalette(Date.now(), settings.colorPalette);
-            
+
             // More particles for longer holds (base 8, up to 64 for long hold)
             const numParticles = Math.min(Math.floor(DOTS_PER_CLICK + (holdDuration / 42)), 64);
-            
+
             // Calculate size and bounciness based on hold duration
             // Longer holds = slightly bigger (up to 1.3x size) and bouncier (up to 0.9 vs 0.7)
             const holdFactor = Math.min(holdDuration / 2000, 1); // 0 to 1 over 2 seconds
             const particleSize = settings.ballSize * (1 + holdFactor * 0.3);
             const particleBounciness = 0.7 + holdFactor * 0.2;
-            
+
             // Create particles radiating outward
             for (let i = 0; i < numParticles; i++) {
                 const angle = (Math.PI * 2 * i) / numParticles;
                 particles.push(new Particle(x, y, angle, currentHue, settings.colorPalette, particleSize, particleBounciness));
             }
+        }
+
+        // Mouse events
+        canvas.addEventListener('mousedown', (e) => {
+            isMouseDown = true;
+            mouseDownTime = Date.now();
         });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (!isMouseDown) return;
+            isMouseDown = false;
+            const holdDuration = Date.now() - mouseDownTime;
+            createFirework(e.clientX, e.clientY, holdDuration);
+        });
+
+        // Touch events for mobile
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            isMouseDown = true;
+            mouseDownTime = Date.now();
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            if (!isMouseDown) return;
+            isMouseDown = false;
+            const holdDuration = Date.now() - mouseDownTime;
+            const touch = e.changedTouches[0];
+            createFirework(touch.clientX, touch.clientY, holdDuration);
+        }, { passive: false });
         
         function animate() {
             ctx.fillStyle = 'rgba(10, 10, 10, 0.1)';
