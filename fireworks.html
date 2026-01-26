@@ -53,6 +53,20 @@
             color: #4af;
             min-width: 40px;
         }
+        #prompt {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 24px;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+            text-align: center;
+        }
+        #prompt.hidden {
+            opacity: 0;
+        }
     </style>
 </head>
 <body>
@@ -89,6 +103,7 @@
             </select>
         </div>
     </div>
+    <div id="prompt">Click anywhere</div>
     <canvas id="canvas"></canvas>
     <script>
         const canvas = document.getElementById('canvas');
@@ -347,6 +362,12 @@
         canvas.addEventListener('mouseup', (e) => {
             if (!isMouseDown) return;
             isMouseDown = false;
+
+            // Hide the prompt on first click
+            const prompt = document.getElementById('prompt');
+            if (prompt && !prompt.classList.contains('hidden')) {
+                prompt.classList.add('hidden');
+            }
             
             const holdDuration = Date.now() - mouseDownTime;
             const x = e.clientX;
