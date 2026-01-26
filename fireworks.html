@@ -172,34 +172,106 @@
                     return { saturation: 100, lightness: 60 };
             }
         }
-        
+
+        // Shape types: 'circle', 'heart', 'star', 'diamond', 'triangle'
+        const SHAPES = ['circle', 'circle', 'circle', 'heart', 'star', 'diamond', 'triangle'];
+
+        function getRandomShape() {
+            return SHAPES[Math.floor(Math.random() * SHAPES.length)];
+        }
+
+        function drawHeart(ctx, x, y, size) {
+            ctx.beginPath();
+            const topY = y - size * 0.5;
+            ctx.moveTo(x, topY + size * 0.3);
+            ctx.bezierCurveTo(x, topY, x - size, topY, x - size, topY + size * 0.5);
+            ctx.bezierCurveTo(x - size, topY + size, x, topY + size * 1.2, x, topY + size * 1.5);
+            ctx.bezierCurveTo(x, topY + size * 1.2, x + size, topY + size, x + size, topY + size * 0.5);
+            ctx.bezierCurveTo(x + size, topY, x, topY, x, topY + size * 0.3);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function drawStar(ctx, x, y, size) {
+            const spikes = 5;
+            const outerRadius = size;
+            const innerRadius = size * 0.5;
+            let rot = Math.PI / 2 * 3;
+            const step = Math.PI / spikes;
+
+            ctx.beginPath();
+            ctx.moveTo(x, y - outerRadius);
+            for (let i = 0; i < spikes; i++) {
+                ctx.lineTo(x + Math.cos(rot) * outerRadius, y + Math.sin(rot) * outerRadius);
+                rot += step;
+                ctx.lineTo(x + Math.cos(rot) * innerRadius, y + Math.sin(rot) * innerRadius);
+                rot += step;
+            }
+            ctx.lineTo(x, y - outerRadius);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function drawDiamond(ctx, x, y, size) {
+            ctx.beginPath();
+            ctx.moveTo(x, y - size);
+            ctx.lineTo(x + size * 0.7, y);
+            ctx.lineTo(x, y + size);
+            ctx.lineTo(x - size * 0.7, y);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        function drawTriangle(ctx, x, y, size) {
+            ctx.beginPath();
+            ctx.moveTo(x, y - size);
+            ctx.lineTo(x + size, y + size * 0.7);
+            ctx.lineTo(x - size, y + size * 0.7);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Store particles to add after collision loop
+        let particlesToAdd = [];
+
         class Particle {
-            constructor(x, y, angle, hue, palette, size, bounciness) {
+            constructor(x, y, angle, hue, palette, size, bounciness, canExplode = true, shape = null) {
                 this.x = x;
                 this.y = y;
                 this.vx = Math.cos(angle) * settings.particleSpeed;
                 this.vy = Math.sin(angle) * settings.particleSpeed;
                 this.radius = size;
-                this.bounciness = bounciness; // How bouncy this particle is
+                this.bounciness = bounciness;
                 this.createdAt = Date.now();
                 this.hue = hue;
                 this.palette = palette;
+                this.shape = shape || getRandomShape();
+                this.canExplode = canExplode;
+                this.hasExploded = false;
+                this.trail = []; // Store trail positions
+                this.maxTrailLength = 8;
             }
             
             update() {
+                // Store current position in trail
+                this.trail.push({ x: this.x, y: this.y });
+                if (this.trail.length > this.maxTrailLength) {
+                    this.trail.shift();
+                }
+
                 // Apply gravity from settings
                 this.vy += settings.gravity;
-                
+
                 // Update position
                 this.x += this.vx;
                 this.y += this.vy;
-                
+
                 // Bounce off side walls - use particle's bounciness
                 if (this.x - this.radius < 0 || this.x + this.radius > canvas.width) {
                     this.vx *= -this.bounciness;
                     this.x = this.x - this.radius < 0 ? this.radius : canvas.width - this.radius;
                 }
-                
+
                 // Bounce off top - use particle's bounciness
                 if (this.y - this.radius < 0) {
                     this.vy *= -this.bounciness;
@@ -211,15 +283,15 @@
                 // Hitbox is 90% the radius
                 const hitboxRadius = this.radius * 0.9;
                 const otherHitboxRadius = other.radius * 0.9;
-                
+
                 const dx = other.x - this.x;
                 const dy = other.y - this.y;
                 const distance = Math.sqrt(dx * dx + dy * dy);
                 const minDistance = hitboxRadius + otherHitboxRadius;
-                
+
                 if (distance < minDistance && distance > 0) {
                     let shouldCollide = false;
-                    
+
                     if (settings.collisionMode === 'all') {
                         shouldCollide = true;
                     } else if (settings.collisionMode === 'similar') {
@@ -228,28 +300,49 @@
                         if (hueDiff > 180) hueDiff = 360 - hueDiff;
                         shouldCollide = hueDiff < 60;
                     }
-                    
+
                     if (shouldCollide) {
                         // Calculate collision normal
                         const nx = dx / distance;
                         const ny = dy / distance;
-                        
+
                         // Relative velocity
                         const dvx = other.vx - this.vx;
                         const dvy = other.vy - this.vy;
-                        
+
                         // Relative velocity in collision normal direction
                         const dvn = dvx * nx + dvy * ny;
-                        
+
                         // Only collide if particles are moving toward each other
                         if (dvn < 0) {
+                            // Chain reaction explosion - one particle explodes
+                            if (this.canExplode && !this.hasExploded && !other.hasExploded) {
+                                this.hasExploded = true;
+                                const numChildren = 4 + Math.floor(Math.random() * 3); // 4-6 smaller particles
+                                const midX = (this.x + other.x) / 2;
+                                const midY = (this.y + other.y) / 2;
+                                for (let i = 0; i < numChildren; i++) {
+                                    const angle = (Math.PI * 2 * i) / numChildren + Math.random() * 0.3;
+                                    const childSize = this.radius * 0.5;
+                                    const child = new Particle(
+                                        midX, midY, angle,
+                                        (this.hue + other.hue) / 2 + Math.random() * 30 - 15,
+                                        this.palette, childSize, this.bounciness * 0.8,
+                                        false // canExplode = false for children
+                                    );
+                                    child.vx *= 0.6;
+                                    child.vy *= 0.6;
+                                    particlesToAdd.push(child);
+                                }
+                            }
+
                             // Apply impulse
                             const impulse = dvn;
                             this.vx += impulse * nx * 0.5;
                             this.vy += impulse * ny * 0.5;
                             other.vx -= impulse * nx * 0.5;
                             other.vy -= impulse * ny * 0.5;
-                            
+
                             // Separate particles
                             const overlap = minDistance - distance;
                             this.x -= nx * overlap * 0.5;
@@ -313,7 +406,7 @@
             
             draw() {
                 const age = Date.now() - this.createdAt;
-                
+
                 // Full opacity for first 5 seconds, then fade over next 4 seconds
                 let opacity;
                 if (age < VISIBLE_DURATION) {
@@ -322,11 +415,21 @@
                     const fadeAge = age - VISIBLE_DURATION;
                     opacity = 1 - (fadeAge / FADE_DURATION);
                 }
-                
+
                 if (opacity <= 0) return;
-                
+
                 const colorVals = getColorValues(this.hue, this.palette);
-                
+
+                // Draw trail
+                for (let i = 0; i < this.trail.length; i++) {
+                    const trailOpacity = (i / this.trail.length) * opacity * 0.5;
+                    const trailSize = this.radius * (0.3 + (i / this.trail.length) * 0.5);
+                    ctx.fillStyle = `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, ${trailOpacity})`;
+                    ctx.beginPath();
+                    ctx.arc(this.trail[i].x, this.trail[i].y, trailSize, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
                 // Create glow effect with palette color
                 const gradient = ctx.createRadialGradient(
                     this.x, this.y, 0,
@@ -335,18 +438,34 @@
                 gradient.addColorStop(0, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, ${opacity})`);
                 gradient.addColorStop(0.5, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, ${opacity * 0.5})`);
                 gradient.addColorStop(1, `hsla(${this.hue}, ${colorVals.saturation}%, ${colorVals.lightness}%, 0)`);
-                
+
                 ctx.fillStyle = gradient;
                 ctx.beginPath();
                 ctx.arc(this.x, this.y, this.radius * 3, 0, Math.PI * 2);
                 ctx.fill();
-                
-                // Draw solid center
+
+                // Draw solid center with shape
                 const centerLightness = Math.min(colorVals.lightness + 20, 90);
                 ctx.fillStyle = `hsla(${this.hue}, ${colorVals.saturation}%, ${centerLightness}%, ${opacity})`;
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-                ctx.fill();
+
+                switch (this.shape) {
+                    case 'heart':
+                        drawHeart(ctx, this.x, this.y, this.radius);
+                        break;
+                    case 'star':
+                        drawStar(ctx, this.x, this.y, this.radius);
+                        break;
+                    case 'diamond':
+                        drawDiamond(ctx, this.x, this.y, this.radius);
+                        break;
+                    case 'triangle':
+                        drawTriangle(ctx, this.x, this.y, this.radius);
+                        break;
+                    default: // circle
+                        ctx.beginPath();
+                        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                        ctx.fill();
+                }
             }
             
             isExpired() {
@@ -451,6 +570,11 @@
                 for (let j = i + 1; j < particles.length; j++) {
                     particles[i].checkParticleCollision(particles[j]);
                 }
+            }
+
+            // Add any particles from chain reactions
+            while (particlesToAdd.length > 0) {
+                particles.push(particlesToAdd.pop());
             }
             
             // Smooth the counts more for slower bar animation
